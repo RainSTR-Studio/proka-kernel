@@ -148,7 +148,7 @@ impl TaskDescriptor {
     pub const fn new() -> Self {
         Self {
             typ: ProcType::Normal,
-            id: 16384,
+            id: 0,
             thread_idx: 0,
         }
     }
