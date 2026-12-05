@@ -72,6 +72,10 @@ pub extern "x86-interrupt" fn switch_task(stack: InterruptStackFrame) {
         return;
     };
 
+    let mut stack_buf: [usize; ctx::LEN] = [0; ctx::LEN];
+    stack_buf.copy_from_slice(&next_ctx[..]);
+    drop(next_ctx);
+
     // Restore the frame of the next task, then leave the kernel by `iretq`.
     // Nothing below this block executes, the frame is abandoned on purpose.
     unsafe {
@@ -124,7 +128,7 @@ pub extern "x86-interrupt" fn switch_task(stack: InterruptStackFrame) {
             off_rsp = const ctx::RSP * 8,
             off_ss = const ctx::SS * 8,
 
-            in("rdi") next_ctx.as_ptr(),
+            in("rdi") &stack_buf,
             in("rax") next_table,
         );
     }

@@ -323,7 +323,7 @@ pub unsafe fn create(data: &[u8], priority: u8) -> Result<(), Error> {
 
     // Fill the segment part of the fresh frame, the general purpose registers
     // are zeroed by `ThreadControlBlk::new` already.
-    let mut tcb = ThreadControlBlk::new();
+    let mut tcb = ThreadControlBlk::new(ctx::LEN);
     tcb.context[ctx::RIP] = entry;
     tcb.context[ctx::RSP] = 0x7FFFFFFF000;
     tcb.context[ctx::RBP] = 0x7FFFFFFF000;

@@ -1,6 +1,6 @@
 //! General process management entry and definitions.
 extern crate alloc;
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 use core::ops::Range;
 use spin::Mutex;
 
@@ -55,8 +55,8 @@ impl ThreadControlBlk {
     /// The frame is zeroed, only the instruction pointer, the stack pointer and
     /// the base pointer are filled, so a task which was never interrupted can
     /// still be entered by the task switcher.
-    pub fn new() -> Self {
-        let context = Vec::new();
+    pub fn new(len: usize) -> Self {
+        let context = vec![0; len];
         Self { context }
     }
 }
