@@ -1,88 +1,49 @@
 //! The process system.
 extern crate alloc;
-use alloc::vec::Vec;
-use proka_exec::sections::SectionFlag;
-use x86_64::structures::paging::mapper::CleanUp;
-use x86_64::structures::paging::{
-    MappedPageTable, Mapper, Page, PageTable, PageTableFlags, PhysFrame, Size4KiB,
-};
-pub mod driver;
-pub mod normal;
 use crate::memory::IdentityPageTableMapper;
 use crate::memory::PDPT_HPROC_ADDR;
 use crate::memory::PML4_ADDR;
 use crate::memory::framealloc::FRAME_ALLOCATOR;
 use crate::memory::paging::PDPT_HIGH_ADDR;
 use crate::tables::gdt::GDT;
-use log::{debug, trace, warn};
+use alloc::{vec, vec::Vec};
+use log::{trace, warn};
+use proka_exec::sections::SectionFlag;
 use proka_exec::{Parser, header::ExecMode};
-pub use proka_kernel_core::process::{Error, ProcType, Status};
-use proka_kernel_core::scheduler::{DRIVER_QUEUE, NORMAL_QUEUE};
+use proka_kernel_core::process::{PROCTABLE, ProcControlBlk, ThreadControlBlk, ctx};
+pub use proka_kernel_core::process::{ProcType, Status};
+use proka_kernel_core::scheduler::{SCHEDULER, TaskDescriptor};
 use x86_64::registers::rflags::RFlags;
+use x86_64::structures::paging::mapper::CleanUp;
+use x86_64::structures::paging::{
+    MappedPageTable, Mapper, Page, PageTable, PageTableFlags, PhysFrame, Size4KiB,
+};
 use x86_64::{PhysAddr, VirtAddr, align_up};
-
-pub use self::driver::DRIVER_PROCESS;
-pub use self::normal::NORMAL_PROCESS;
 
 /// The max process numbers
 pub const MAX_PS: usize = 16384;
 
-/// The process register content.
-#[repr(C)]
-#[derive(Default, Debug, Clone)]
-pub struct Context {
-    pub rax: u64,
-    pub rbx: u64,
-    pub rcx: u64,
-    pub rdx: u64,
-    pub rsi: u64,
-    pub rdi: u64,
-    pub rsp: u64,
-    pub rbp: u64,
-    pub r8: u64,
-    pub r9: u64,
-    pub r10: u64,
-    pub r11: u64,
-    pub r12: u64,
-    pub r13: u64,
-    pub r14: u64,
-    pub r15: u64,
-    pub rflags: u64,
-    pub rip: u64,
-    pub cs: u64,
-    pub ss: u64,
-}
+/// The error of operations of process.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// The memory is not enough to create process.
+    MemoryNotEnough,
 
-impl Context {
-    /// Create up a normal TCB.
-    pub fn normal() -> Self {
-        let sel = GDT.1;
-        let rflags = RFlags::INTERRUPT_FLAG | RFlags::ID;
-        Self {
-            rsp: 0x7FFFFFFFF000,
-            rbp: 0x7FFFFFFFF000,
-            rip: 0x200000,
-            rflags: rflags.bits(),
-            cs: u64::from(sel.user_code.0),
-            ss: u64::from(sel.user_data.0),
-            ..Default::default()
-        }
-    }
+    /// The address is not aligned.
+    AddressNotAligned,
 
-    /// Create up a driver TCB.
-    pub fn driver() -> Self {
-        let sel = GDT.1;
-        let rflags = RFlags::INTERRUPT_FLAG | RFlags::ID;
-        Self {
-            rsp: 0x7FFFFFFFF000,
-            rbp: 0x7FFFFFFFF000,
-            rip: 0x200000,
-            rflags: rflags.bits(),
-            cs: u64::from(sel.kernel_code.0),
-            ss: u64::from(sel.kernel_data.0),
-            ..Default::default()
-        }
-    }
+    /// The process is not exist.
+    ProcessNotExist,
+
+    /// The index is invalid.
+    InvalidIndex,
+
+    /// The PKE format is invalid.
+    InvalidFormat,
+
+    /// An error about page table.
+    PageError,
 }
 
 /// Data about a section.
@@ -124,7 +85,9 @@ pub unsafe fn create(data: &[u8], priority: u8) -> Result<(), Error> {
     };
 
     // Do PKE loading
-    for section_index in parser.sections() {
+    let entry_sec = parser.header().entry_sec as usize;
+    let mut entry_slot: Option<usize> = None;
+    for (sec_idx, section_index) in parser.sections().enumerate() {
         let section = parser.sections().get_hdr_secindex(section_index);
         // Check is current section loadable
         if !section.flag.contains(SectionFlag::LOADABLE) {
@@ -140,6 +103,12 @@ pub unsafe fn create(data: &[u8], priority: u8) -> Result<(), Error> {
             None => return Err(Error::MemoryNotEnough),
         };
         let addr = frame.start_address().as_u64();
+
+        // Remember where the entry section landed, its virtual address is
+        // only known after all of them are placed.
+        if sec_idx == entry_sec && entry_slot.is_none() {
+            entry_slot = Some(section_info.len());
+        }
 
         // Construct and push into data
         let info = SectionData {
@@ -157,6 +126,9 @@ pub unsafe fn create(data: &[u8], priority: u8) -> Result<(), Error> {
     }
 
     trace!("Section iteration has completed.");
+
+    // Get the entry point
+    let entry_off = parser.header().entry_off as usize;
 
     // After collecting info, its time to make up a page table.
     // But first, we need to make up an PML4
@@ -224,7 +196,7 @@ pub unsafe fn create(data: &[u8], priority: u8) -> Result<(), Error> {
 
     // Then, let's put each sections by order...
     let mut current_page: u64 = 0;
-    for info in section_info {
+    for info in &section_info {
         for i in 0..info.pages {
             let virt_addr = VirtAddr::new(0x200000 + (current_page + i) * 0x1000);
             let page = Page::<Size4KiB>::containing_address(virt_addr);
@@ -265,122 +237,78 @@ pub unsafe fn create(data: &[u8], priority: u8) -> Result<(), Error> {
         }
     }
 
-    match proctype {
-        ProcType::Normal => create_normal(pml4, priority)?,
-        ProcType::Driver => create_driver(pml4)?,
-    }
+    // Now register the PCB and scheduler queue.
+    let entry_slot = entry_slot.ok_or(Error::InvalidFormat)?;
+    let base_pages: u64 = section_info[..entry_slot]
+        .iter()
+        .map(|info| info.pages)
+        .sum();
+    let entry = (0x200000 + base_pages * 0x1000 + entry_off as u64) as usize;
+
+    let mut proctable = PROCTABLE.lock();
+    let id = proctable
+        .iter()
+        .map(|pcb| pcb.id)
+        .max()
+        .map_or(0, |max| max.saturating_add(1));
+
+    // Fill the segment part of the fresh frame, the general purpose registers
+    // are zeroed by `ThreadControlBlk::new` already.
+    let mut tcb = ThreadControlBlk::new(entry, 0x7FFFFFFFF000);
+    let selectors = GDT.1;
+    let (code, data) = if proctype == ProcType::Driver {
+        (selectors.kernel_code.0, selectors.kernel_data.0)
+    } else {
+        (selectors.user_code.0, selectors.user_data.0)
+    };
+    tcb.context[ctx::CS] = code as usize;
+    tcb.context[ctx::SS] = data as usize;
+    tcb.context[ctx::RFLAGS] = (RFlags::INTERRUPT_FLAG | RFlags::IOPL_LOW).bits() as usize;
+
+    let pcb = ProcControlBlk {
+        typ: proctype,
+        id,
+        current_table: pml4 as usize,
+        origin_table: pml4 as usize,
+        status: Status::Ready,
+        priority,
+        stack_bottom: 0x7fffffffe000,
+        heap_bottom: 0x180000000,
+        heap_range: Vec::new(),
+        threads: vec![tcb],
+    };
+    proctable.push(pcb);
+
+    // Hand the fresh task to the scheduler, otherwise it will never be picked.
+    SCHEDULER
+        .lock()
+        .push(TaskDescriptor::from_proc(proctype, id, 0));
+
     Ok(())
 }
 
-/// Create a normal process.
-fn create_normal(frame: u64, priority: u8) -> Result<(), Error> {
-    // TODO: `proka-exec` support stack size
-    let process = self::normal::NormalProcess::create(frame, priority, 0x100000)?;
-
-    // Check which process is usable
-    let mut table = NORMAL_PROCESS.write();
-    let mut pid = None;
-
-    for (i, entry) in table.process.iter_mut().enumerate() {
-        if !entry.present {
-            *entry = process.clone();
-            pid = Some(i);
-            break;
-        }
-    }
-
-    let pid = pid.unwrap();
-
-    debug!("Allocated PID {} for this new normal process", pid);
-
-    // Push into queue and return
-    NORMAL_QUEUE.lock().push(pid);
-    Ok(())
-}
-
-/// Create a driver process.
-fn create_driver(frame: u64) -> Result<(), Error> {
-    // TODO: `proka-exec` support stack size
-    let process = self::driver::DriverProcess::create(frame, 0x100000)?;
-
-    // Check which process is usable
-    let mut table = DRIVER_PROCESS.write();
-    let mut did = None;
-    for (i, entry) in table.process.iter_mut().enumerate() {
-        if !entry.present {
-            *entry = process.clone();
-            did = Some(i);
-            break;
-        }
-    }
-    let did = did.unwrap();
-
-    debug!("Allocated DID {} for this new driver process", did);
-
-    // Push into queue and return
-    DRIVER_QUEUE.lock().push(did);
-    Ok(())
-}
-
-/// Remove a process from the process list by type and index.
+/// Remove a process from the process list by its ID.
 ///
 /// # Note
-/// Certain arguments are not required for specific process domains.
-/// If an unsupported process domain is provided, it will be ignored,
-/// and process removal will continue normally.
-pub fn remove(proctype: ProcType, index: usize) -> Result<(), Error> {
-    // Match process type to decide the way to go.
-    match proctype {
-        ProcType::Normal => remove_normal(index)?,
-        ProcType::Driver => remove_driver(index)?,
-    }
-    Ok(())
-}
+/// The page table of the process is released, and every task which belongs to
+/// it is dropped from the scheduler queue as well.
+pub fn remove(id: u16) -> Result<(), Error> {
+    let mut proctable = PROCTABLE.lock();
 
-/// Remove a normal process by index.
-fn remove_normal(index: usize) -> Result<(), Error> {
-    if index >= MAX_PS {
-        return Err(Error::InvalidIndex);
-    }
-
-    let mut table = NORMAL_PROCESS.write();
-    let proc = &mut table.process[index];
-
-    if !proc.present {
+    // Check is ID valid
+    let Some(proc) = proctable.iter().find(|pcb| pcb.id == id) else {
         return Err(Error::ProcessNotExist);
-    }
+    };
 
     // Clean up the page table...
-    let pml4 = unsafe { &mut *(proc.table_addr as *mut PageTable) };
+    let pml4 = unsafe { &mut *(proc.origin_table as *mut PageTable) };
     let mut mapper = unsafe { MappedPageTable::new(pml4, IdentityPageTableMapper) };
     unsafe { mapper.clean_up(&mut *FRAME_ALLOCATOR.lock()) }
 
-    proc.remove();
+    proctable.retain(|pcb| pcb.id != id);
+    drop(proctable);
 
-    NORMAL_QUEUE.lock().retain(|item| *item != index);
-    Ok(())
-}
-
-/// Remove a driver process by index.
-fn remove_driver(index: usize) -> Result<(), Error> {
-    if index >= MAX_PS {
-        return Err(Error::InvalidIndex);
-    }
-
-    let mut table = DRIVER_PROCESS.write();
-    let proc = &mut table.process[index];
-
-    if !proc.present {
-        return Err(Error::ProcessNotExist);
-    }
-
-    // Clean up the page table...
-    let pml4 = unsafe { &mut *(proc.table_addr as *mut PageTable) };
-    let mut mapper = unsafe { MappedPageTable::new(pml4, IdentityPageTableMapper) };
-    unsafe { mapper.clean_up(&mut *FRAME_ALLOCATOR.lock()) }
-
-    proc.remove();
-
-    DRIVER_QUEUE.lock().retain(|item| *item != index);
+    // Forget it in the scheduler too.
+    SCHEDULER.lock().remove(id);
     Ok(())
 }

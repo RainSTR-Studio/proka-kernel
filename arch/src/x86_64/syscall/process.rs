@@ -50,13 +50,13 @@ pub extern "C" fn process(
         ProcessSyscallRequest::KillTasks => {
             // For killing tasks, the `id` parameters is being ignored.
             // SAFETY: User must ensure that the buffer address that provided is valid.
-            let typ = match proctyp {
+            let _typ = match proctyp {
                 0 => ProcType::Normal,
                 1 => ProcType::Driver,
                 _ => return -4,
             };
 
-            if crate::process::remove(typ, id_or_priority as usize).is_err() {
+            if crate::process::remove(id_or_priority as u16).is_err() {
                 return -5;
             };
         }

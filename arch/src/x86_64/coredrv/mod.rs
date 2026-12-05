@@ -1,8 +1,9 @@
 //! The coredrv handler.
 mod drvtype;
-use crate::process::DRIVER_PROCESS;
+use crate::process::ProcType;
 pub use drvtype::*;
 use proka_kernel_core::coredrv::Callnum;
+use proka_kernel_core::process::PROCTABLE;
 use x86_64::structures::idt::InterruptStackFrame;
 
 /// Common interrupt handler
@@ -30,16 +31,18 @@ pub extern "x86-interrupt" fn coredrv(_: InterruptStackFrame) {
     let call_num = Callnum::from(call_num);
 
     // Since we got PML4 address, we can do convert from PML4 to DID.
-    let drvproc = &DRIVER_PROCESS.read().process;
-    let did = if let Some(id) = drvproc
+    let drvproc = PROCTABLE.lock();
+    let did = if let Some(process) = drvproc
         .iter()
-        .position(|process| process.table_addr == pml4)
+        .find(|process| process.typ == ProcType::Driver && process.current_table as u64 == pml4)
     {
-        id as u16 // id is always below 16384
+        process.id
     } else {
+        drop(drvproc);
         unsafe { core::arch::asm!("mov cr3, {}", in(reg) pml4) } // Restore the original table
         return;
     };
+    drop(drvproc);
 
     // After getting call_num and args, we shall match each...
     match call_num {

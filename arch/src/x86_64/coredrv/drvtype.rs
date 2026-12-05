@@ -9,8 +9,8 @@
 extern crate alloc;
 use crate::devices::pci::PciCfgAccess;
 use crate::devices::pcie::get_access;
+use crate::memory::IdentityPageTableMapper;
 use crate::memory::framealloc::FRAME_ALLOCATOR;
-use crate::{memory::IdentityPageTableMapper, process::DRIVER_PROCESS};
 use alloc::vec::Vec;
 use pci_types::{
     Bar::{self, Memory32, Memory64},
@@ -18,6 +18,7 @@ use pci_types::{
 };
 use proka_kernel_core::coredrv::drvtype::{DRVTYPE_INDEX, DrvType, DrvTypeTable};
 use proka_kernel_core::devices::{IS_PCIE, PCILIST};
+use proka_kernel_core::process::PROCTABLE;
 use x86_64::{
     PhysAddr, align_up,
     structures::paging::{
@@ -49,12 +50,12 @@ pub fn driver_type_reg(arg1: u64, _arg2: u64, did: u16) {
     DRVTYPE_INDEX.write().push(obj);
 
     // Create a page table mapper for this driver.
-    let table_addr = DRIVER_PROCESS
-        .read()
-        .process
-        .get(did as usize)
-        .unwrap()
-        .table_addr;
+    let table_addr = PROCTABLE
+        .lock()
+        .iter()
+        .find(|pcb| pcb.id == did as u16)
+        .map(|pcb| pcb.current_table as u64)
+        .unwrap_or(0);
     let table = unsafe { &mut *(table_addr as *mut PageTable) };
     let mut mapper = unsafe { MappedPageTable::new(table, IdentityPageTableMapper) };
 

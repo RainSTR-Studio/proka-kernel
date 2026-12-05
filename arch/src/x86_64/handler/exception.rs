@@ -3,11 +3,11 @@
 //! Originally by moyanj <me@moyanjdc.top>
 use crate::memory::IdentityPageTableMapper;
 use crate::memory::framealloc::FRAME_ALLOCATOR;
-use crate::process::{DRIVER_PROCESS, NORMAL_PROCESS, ProcType};
+use crate::process::ProcType;
 use core::arch::asm;
-use core::sync::atomic::Ordering;
 use proka_kernel_core::println;
-use proka_kernel_core::scheduler::{CURRENT_ID, IS_DRIVER};
+use proka_kernel_core::process::PROCTABLE;
+use proka_kernel_core::scheduler::SCHEDULER;
 use x86_64::structures::paging::{
     FrameAllocator, MappedPageTable, Mapper, Page, PageTable, PageTableFlags, Size4KiB,
 };
@@ -30,12 +30,7 @@ macro_rules! exception {
             }
 
             // Query the current process ID.
-            let pid = CURRENT_ID.load(Ordering::Relaxed);
-            let proc_type = if IS_DRIVER.load(Ordering::Relaxed) {
-                "DRIVER"
-            } else {
-                "USER"
-            };
+            let (pid, proc_type) = current_task();
 
             // Do next...
             println!(
@@ -63,12 +58,7 @@ macro_rules! exception_with_error_code {
             }
 
             // Query the current process ID.
-            let pid = CURRENT_ID.load(Ordering::Relaxed);
-            let proc_type = if IS_DRIVER.load(Ordering::Relaxed) {
-                "DRIVER"
-            } else {
-                "USER"
-            };
+            let (pid, proc_type) = current_task();
 
             // Do next...
             println!(
@@ -140,78 +130,48 @@ pub extern "x86-interrupt" fn pagefault(
         Err(_) => VirtAddr::zero(),
     };
 
-    // Time to query the process...
-    if IS_DRIVER.load(Ordering::Relaxed) {
-        let binding = DRIVER_PROCESS.read();
-        let (index, process) = binding
-            .process
-            .iter()
-            .enumerate()
-            .find(|item| pml4 == item.1.table_addr)
-            .expect("Process (driver) in the page table is mismatched...");
-
-        // Check: is the #PF place in stack range?
-        if (process.stack_bottom..0x7ffffffff000).contains(&fault_address.as_u64()) {
-            // We should map the missing place...
-            let mut mapper = unsafe {
-                let table_wrapped = &mut *(pml4 as *mut PageTable);
-                MappedPageTable::new(table_wrapped, IdentityPageTableMapper)
-            };
-
-            // Map 1 4KiB page...
-            let page = Page::<Size4KiB>::containing_address(fault_address);
-            let Some(frame) = FRAME_ALLOCATOR.lock().allocate_frame() else {
-                crate::process::remove(ProcType::Driver, index).unwrap();
-                hlt_loop()
-            };
-            let flags =
-                PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE;
-            unsafe {
-                mapper
-                    .map_to(page, frame, flags, &mut *FRAME_ALLOCATOR.lock())
-                    .expect("Failed to map stack in #PF")
-                    .ignore()
-            }
-        }
-
-        crate::process::remove(ProcType::Driver, index).unwrap();
+    // Time to query the process which owns this page table...
+    let proctable = PROCTABLE.lock();
+    let Some(index) = proctable
+        .iter()
+        .position(|pcb| pcb.current_table as u64 == pml4 || pcb.origin_table as u64 == pml4)
+    else {
+        println!(
+            "\x1b[31m[ERROR] PAGE FAULT without any owner process, address: {:#x}\x1b[0m",
+            fault_address.as_u64()
+        );
         hlt_loop()
-    } else {
-        let binding = NORMAL_PROCESS.read();
-        let (index, process) = binding
-            .process
-            .iter()
-            .enumerate()
-            .find(|item| pml4 == item.1.table_addr || pml4 == item.1.current_table)
-            .expect("Process (normal) om this page table is mismatched...");
+    };
+    let id = proctable[index].id;
+    let stack_bottom = proctable[index].stack_bottom;
 
-        // Check: is #PF in stack range
-        if (process.stack_bottom..0x7ffffffff000).contains(&fault_address.as_u64()) {
-            // Create mapper
-            let mut mapper = unsafe {
-                let table_wrapped = &mut *(pml4 as *mut PageTable);
-                MappedPageTable::new(table_wrapped, IdentityPageTableMapper)
-            };
+    // Check: is the #PF place in stack range?
+    if (stack_bottom..0x7ffffffff000).contains(&fault_address.as_u64()) {
+        // We should map the missing place...
+        let mut mapper = unsafe {
+            let table_wrapped = &mut *(pml4 as *mut PageTable);
+            MappedPageTable::new(table_wrapped, IdentityPageTableMapper)
+        };
 
-            // Map 1 4KiB page only...
-            let page = Page::<Size4KiB>::containing_address(fault_address);
-            let Some(frame) = FRAME_ALLOCATOR.lock().allocate_frame() else {
-                crate::process::remove(ProcType::Normal, index).unwrap();
-                hlt_loop()
-            };
-            let flags =
-                PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE;
-            unsafe {
-                mapper
-                    .map_to(page, frame, flags, &mut *FRAME_ALLOCATOR.lock())
-                    .expect("Failed to map stack in #PF")
-                    .ignore()
-            }
+        // Map 1 4KiB page...
+        let page = Page::<Size4KiB>::containing_address(fault_address);
+        let Some(frame) = FRAME_ALLOCATOR.lock().allocate_frame() else {
+            drop(proctable);
+            let _ = crate::process::remove(id);
+            hlt_loop()
+        };
+        let flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE;
+        unsafe {
+            mapper
+                .map_to(page, frame, flags, &mut *FRAME_ALLOCATOR.lock())
+                .expect("Failed to map stack in #PF")
+                .ignore()
         }
-
-        crate::process::remove(ProcType::Normal, index).unwrap();
-        hlt_loop()
     }
+
+    drop(proctable);
+    let _ = crate::process::remove(id);
+    hlt_loop()
 }
 
 // Breakpoint handler
@@ -241,6 +201,23 @@ pub extern "x86-interrupt" fn machine_check(stack_frame: InterruptStackFrame) ->
 
     println!("CRITICAL: MACHINE CHECK\n{:#?}", stack_frame);
     panic!("SYSTEM HALT: MACHINE CHECK");
+}
+
+/// Query the descriptor of the task which is running right now.
+#[inline(always)]
+fn current_task() -> (u16, &'static str) {
+    let Some(desc) = SCHEDULER
+        .try_lock()
+        .and_then(|scheduler| scheduler.current())
+    else {
+        return (0, "KERNEL");
+    };
+    let name = if desc.typ == ProcType::Driver {
+        "DRIVER"
+    } else {
+        "USER"
+    };
+    (desc.id, name)
 }
 
 #[inline(always)]
