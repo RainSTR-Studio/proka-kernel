@@ -155,6 +155,10 @@ impl TaskDescriptor {
 
     /// Build a descriptor from the given process info.
     pub const fn from_proc(typ: ProcType, id: u16, thread_idx: usize) -> Self {
-        Self { typ, id, thread_idx }
+        Self {
+            typ,
+            id,
+            thread_idx,
+        }
     }
 }

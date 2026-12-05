@@ -53,7 +53,7 @@ pub fn driver_type_reg(arg1: u64, _arg2: u64, did: u16) {
     let table_addr = PROCTABLE
         .lock()
         .iter()
-        .find(|pcb| pcb.id == did as u16)
+        .find(|pcb| pcb.id == did)
         .map(|pcb| pcb.current_table as u64)
         .unwrap_or(0);
     let table = unsafe { &mut *(table_addr as *mut PageTable) };

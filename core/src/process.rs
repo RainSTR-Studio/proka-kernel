@@ -50,11 +50,9 @@ pub struct ThreadControlBlk {
 }
 
 impl ThreadControlBlk {
-    /// Create a thread which starts to run at `instr_ptr` on `stack_top`.
+    /// Create a thread control block.
     ///
-    /// The frame is zeroed, only the instruction pointer, the stack pointer and
-    /// the base pointer are filled, so a task which was never interrupted can
-    /// still be entered by the task switcher.
+    /// A length of the context is required.
     pub fn new(len: usize) -> Self {
         let context = vec![0; len];
         Self { context }
