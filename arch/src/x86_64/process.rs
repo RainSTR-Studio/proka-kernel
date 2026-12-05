@@ -10,7 +10,7 @@ use alloc::{vec, vec::Vec};
 use log::{trace, warn};
 use proka_exec::sections::SectionFlag;
 use proka_exec::{Parser, header::ExecMode};
-use proka_kernel_core::process::{PROCTABLE, ProcControlBlk, ThreadControlBlk, ctx};
+use proka_kernel_core::process::{PROCTABLE, ProcControlBlk, ThreadControlBlk};
 pub use proka_kernel_core::process::{ProcType, Status};
 use proka_kernel_core::scheduler::{SCHEDULER, TaskDescriptor};
 use x86_64::registers::rflags::RFlags;
@@ -52,6 +52,75 @@ struct SectionData {
     pub addr: u64,
     pub pages: u64,
     pub executable: bool,
+}
+
+/// The layout of [`ThreadControlBlk::context`].
+///
+/// A context is a raw copy of the interrupt frame the task switcher builds on
+/// its stack, listed from the lowest slot to the highest one.
+pub mod ctx {
+    /// The `rax` slot.
+    pub const RAX: usize = 0;
+
+    /// The `rbx` slot.
+    pub const RBX: usize = 1;
+
+    /// The `rcx` slot.
+    pub const RCX: usize = 2;
+
+    /// The `rdx` slot.
+    pub const RDX: usize = 3;
+
+    /// The `rsi` slot.
+    pub const RSI: usize = 4;
+
+    /// The `rdi` slot.
+    pub const RDI: usize = 5;
+
+    /// The `rbp` slot.
+    pub const RBP: usize = 6;
+
+    /// The `r8` slot.
+    pub const R8: usize = 7;
+
+    /// The `r9` slot.
+    pub const R9: usize = 8;
+
+    /// The `r10` slot.
+    pub const R10: usize = 9;
+
+    /// The `r11` slot.
+    pub const R11: usize = 10;
+
+    /// The `r12` slot.
+    pub const R12: usize = 11;
+
+    /// The `r13` slot.
+    pub const R13: usize = 12;
+
+    /// The `r14` slot.
+    pub const R14: usize = 13;
+
+    /// The `r15` slot.
+    pub const R15: usize = 14;
+
+    /// The instruction pointer slot.
+    pub const RIP: usize = 15;
+
+    /// The code segment slot.
+    pub const CS: usize = 16;
+
+    /// The CPU flags slot.
+    pub const RFLAGS: usize = 17;
+
+    /// The stack pointer slot.
+    pub const RSP: usize = 18;
+
+    /// The stack segment slot.
+    pub const SS: usize = 19;
+
+    /// The total slot count of a context.
+    pub const LEN: usize = 20;
 }
 
 /// Create a process and push it into the process list by passing a valid
@@ -254,7 +323,10 @@ pub unsafe fn create(data: &[u8], priority: u8) -> Result<(), Error> {
 
     // Fill the segment part of the fresh frame, the general purpose registers
     // are zeroed by `ThreadControlBlk::new` already.
-    let mut tcb = ThreadControlBlk::new(entry, 0x7FFFFFFFF000);
+    let mut tcb = ThreadControlBlk::new();
+    tcb.context[ctx::RIP] = entry;
+    tcb.context[ctx::RSP] = 0x7FFFFFFF000;
+    tcb.context[ctx::RBP] = 0x7FFFFFFF000;
     let selectors = GDT.1;
     let (code, data) = if proctype == ProcType::Driver {
         (selectors.kernel_code.0, selectors.kernel_data.0)

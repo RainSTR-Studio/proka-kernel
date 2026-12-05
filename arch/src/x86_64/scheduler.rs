@@ -1,7 +1,7 @@
 //! The scheduler.
 extern crate alloc;
+use crate::process::ctx;
 use alloc::vec;
-use proka_kernel_core::process::ctx;
 use proka_kernel_core::scheduler::SCHEDULER;
 use x86_64::structures::idt::InterruptStackFrame;
 

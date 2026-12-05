@@ -1,6 +1,6 @@
 //! Generic scheduler usable value.
 extern crate alloc;
-use crate::process::{PROCTABLE, ProcType, Status, ctx};
+use crate::process::{PROCTABLE, ProcType, Status};
 use alloc::vec::Vec;
 use spin::Mutex;
 
@@ -112,7 +112,6 @@ impl Scheduler {
         {
             let cur_proc = proctable.get_mut(cur_pidx)?;
             let cur_thread = cur_proc.threads.get_mut(cur_desc.thread_idx)?;
-            cur_thread.instr_ptr = *context.get(ctx::RIP)?;
             cur_thread.context = context;
 
             // Write back the current page table
