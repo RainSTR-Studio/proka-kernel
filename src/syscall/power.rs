@@ -3,7 +3,7 @@
 //! Registered as syscall 1.
 use crate::acpi::power::{poweroff, reboot};
 use num_enum::TryFromPrimitive;
-use proka_kernel_core::scheduler::{DRIVER_QUEUE, NORMAL_QUEUE};
+use proka_kernel_core::scheduler::SCHEDULER;
 
 /// The power actions.
 #[derive(Debug, PartialEq, Eq, TryFromPrimitive)]
@@ -24,8 +24,7 @@ pub extern "C" fn power(power_action: u64, _: u64, _: u64, _: u64, _: u64) -> i6
     };
 
     // Kill all tasks...
-    DRIVER_QUEUE.lock().clear();
-    NORMAL_QUEUE.lock().clear();
+    SCHEDULER.lock().clear();
 
     // Match actions...
     match action {

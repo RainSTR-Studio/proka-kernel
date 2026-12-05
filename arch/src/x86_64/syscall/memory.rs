@@ -1,10 +1,9 @@
 //! Syscall to allocate memory.
 extern crate alloc;
-use crate::{
-    memory::IdentityPageTableMapper, memory::framealloc::FRAME_ALLOCATOR, process::NORMAL_PROCESS,
-};
+use crate::{memory::IdentityPageTableMapper, memory::framealloc::FRAME_ALLOCATOR};
 use alloc::vec::Vec;
 use num_enum::TryFromPrimitive;
+use proka_kernel_core::process::PROCTABLE;
 use x86_64::{
     VirtAddr,
     structures::paging::{
@@ -58,11 +57,10 @@ fn allocate(size: u64) -> i64 {
         }
 
         // Query the page table which is using by one user process.
-        let mut binding = NORMAL_PROCESS.write();
+        let mut binding = PROCTABLE.lock();
         let Some(process) = binding
-            .process
             .iter_mut()
-            .find(|item| item.table_addr == user_table)
+            .find(|item| item.current_table as u64 == user_table)
         else {
             return -17;
         };
@@ -141,11 +139,10 @@ fn deallocate(addr: u64) -> i64 {
         unsafe { core::arch::asm!("nop", out("r15") user_table) }
 
         // Discover the process block
-        let mut binding = NORMAL_PROCESS.write();
+        let mut binding = PROCTABLE.lock();
         let Some(process) = binding
-            .process
             .iter_mut()
-            .find(|item| item.table_addr == user_table)
+            .find(|item| item.current_table as u64 == user_table)
         else {
             return -16;
         };
