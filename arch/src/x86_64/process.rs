@@ -20,9 +20,6 @@ use x86_64::structures::paging::{
 };
 use x86_64::{PhysAddr, VirtAddr, align_up};
 
-/// The max process numbers
-pub const MAX_PS: usize = 16384;
-
 /// The error of operations of process.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
