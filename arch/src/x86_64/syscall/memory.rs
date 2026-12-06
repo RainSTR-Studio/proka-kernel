@@ -117,9 +117,7 @@ fn allocate(size: u64) -> i64 {
 
         // Increase the heap top and return the addr which was allocated.
         let addr = heap_top;
-        process
-            .heap_range
-            .push((addr..addr + Size4KiB::SIZE * pages).into());
+        process.heap_range.push(addr..addr + Size4KiB::SIZE * pages);
         addr as i64 // SAFETY: address is always low address
     })
 }

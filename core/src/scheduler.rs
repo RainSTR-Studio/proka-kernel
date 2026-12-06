@@ -1,5 +1,6 @@
 //! Generic scheduler usable value.
 extern crate alloc;
+use crate::process::ProcControlBlk;
 use crate::process::{PROCTABLE, ProcType, Status};
 use alloc::vec::Vec;
 use spin::Mutex;
@@ -100,7 +101,8 @@ impl Scheduler {
 
         // Get each descriptors
         let cur_desc = self.queue[self.sche_idx];
-        let next_slot = (self.sche_idx + 1) % len;
+        let next_slot = self.find_next_ready()?;
+
         let next_desc = self.queue[next_slot];
 
         // Get each PCB
@@ -129,6 +131,48 @@ impl Scheduler {
 
         Some((next_ctx, next_table))
     }
+
+    /// Find next ready pcb, round-robin.
+    /// Returns index of next ready pcb, or None if none ready.
+    fn find_next_ready(&mut self) -> Option<usize> {
+        let len = self.queue.len();
+        if len == 0 {
+            return None;
+        }
+        let start = (self.sche_idx + 1) % len;
+        let mut origin = start;
+
+        loop {
+            let pcb = self.get_pcb(origin)?;
+            match pcb.status {
+                Status::Exited => {
+                    // Remove from queue
+                    self.remove(origin as u16);
+                    if origin >= self.queue.len() {
+                        origin = 0;
+                    }
+                }
+                Status::Suspend => {
+                    origin = (origin + 1) % self.queue.len();
+                }
+                _ => {
+                    return Some(origin);
+                }
+            }
+            // No ready queue was found...
+            if origin == start {
+                return None;
+            }
+        }
+    }
+
+    /// Get queue index task's PCB.
+    fn get_pcb(&self, index: usize) -> Option<ProcControlBlk> {
+        let desc = self.queue[index];
+        let pidx = PROCTABLE.lock().iter().position(|pcb| pcb.id == desc.id)?;
+        let pcb = &PROCTABLE.lock()[pidx];
+        Some(pcb.clone())
+    }
 }
 
 /// The task descriptor.
@@ -148,13 +192,17 @@ impl TaskDescriptor {
     pub const fn new() -> Self {
         Self {
             typ: ProcType::Normal,
-            id: 16384,
+            id: 0,
             thread_idx: 0,
         }
     }
 
     /// Build a descriptor from the given process info.
     pub const fn from_proc(typ: ProcType, id: u16, thread_idx: usize) -> Self {
-        Self { typ, id, thread_idx }
+        Self {
+            typ,
+            id,
+            thread_idx,
+        }
     }
 }
