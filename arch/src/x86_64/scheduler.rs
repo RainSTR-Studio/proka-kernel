@@ -1,7 +1,6 @@
 //! The scheduler.
 extern crate alloc;
 use crate::process::ctx;
-use alloc::vec;
 use proka_kernel_core::scheduler::SCHEDULER;
 use x86_64::structures::idt::InterruptStackFrame;
 
@@ -37,7 +36,7 @@ pub extern "x86-interrupt" fn switch_task(stack: InterruptStackFrame) {
     // Rebuild the whole frame of the task which is leaving the CPU. Since we
     // entered this function, the compiler has pushed every general register
     // onto the stack, and the base pointer moved, so they are read by offset.
-    let mut context = vec![0usize; ctx::LEN];
+    let mut context = [0usize; ctx::LEN];
     unsafe {
         context[ctx::RBP] = stack_base.offset(0).read_volatile() as usize;
         context[ctx::R15] = stack_base.offset(-1).read_volatile() as usize;
@@ -64,10 +63,10 @@ pub extern "x86-interrupt" fn switch_task(stack: InterruptStackFrame) {
     // Ask the scheduler which task runs next. `try_lock` is used on purpose: a
     // task which was interrupted while it held the scheduler lock must not
     // turn this interrupt into a deadlock, so the switch is just skipped.
-    let Some((next_ctx, next_table)) = SCHEDULER
-        .try_lock()
-        .and_then(|mut scheduler| scheduler.next_task(cr3 as usize, context))
-    else {
+    let Some((next_ctx, next_table)) = SCHEDULER.try_lock().and_then(|mut scheduler| {
+        let context_vec = context.to_vec();
+        scheduler.next_task(cr3 as usize, context_vec)
+    }) else {
         unsafe { core::arch::asm!("mov cr3, {0}", in(reg) cr3, options(nostack)) }
         return;
     };
