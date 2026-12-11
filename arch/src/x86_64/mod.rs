@@ -6,9 +6,7 @@ pub mod devices;
 pub mod handler;
 pub mod lapic;
 pub mod memory;
-pub mod power;
 pub mod process;
-pub mod scheduler;
 #[cfg(feature = "output_serial")]
 pub mod serial;
 pub mod syscall;

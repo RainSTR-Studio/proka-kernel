@@ -1,7 +1,7 @@
 //! The IDT table
 use crate::coredrv::coredrv;
 use crate::handler::*;
-use crate::scheduler::switch_task;
+use crate::process::scheduler::switch_task;
 use spin::LazyLock;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame};
 

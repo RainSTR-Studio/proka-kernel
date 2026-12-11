@@ -3,7 +3,7 @@
 //! Registered as syscall 1.
 use crate::acpi::power::{poweroff, reboot};
 use num_enum::TryFromPrimitive;
-use proka_kernel_core::scheduler::SCHEDULER;
+use proka_kernel_core::process::scheduler::SCHEDULER;
 
 /// The power actions.
 #[derive(Debug, PartialEq, Eq, TryFromPrimitive)]

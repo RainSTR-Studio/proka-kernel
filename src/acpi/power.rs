@@ -9,7 +9,7 @@ use core::str::FromStr;
 use log::{debug, warn};
 use proka_kernel_arch::acpi::ACPI_PLATFORM;
 use proka_kernel_arch::acpi::AMLINT;
-use proka_kernel_arch::power::{hard_poweroff, hard_reboot};
+use proka_kernel_arch::acpi::power::{hard_poweroff, hard_reboot};
 use spin::LazyLock;
 
 /// The FADT table.

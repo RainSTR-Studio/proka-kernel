@@ -1,7 +1,8 @@
 //! The scheduler.
 extern crate alloc;
+use crate::lapic;
 use crate::process::ctx;
-use proka_kernel_core::scheduler::SCHEDULER;
+use proka_kernel_core::process::scheduler::SCHEDULER;
 use x86_64::structures::idt::InterruptStackFrame;
 
 /// The task switcher
@@ -31,7 +32,7 @@ pub extern "x86-interrupt" fn switch_task(stack: InterruptStackFrame) {
 
     // Acknowledge the timer interrupt right after switching to the kernel page
     // table. This is the actual fix for "the APIC timer only fires once".
-    super::lapic::eoi();
+    lapic::eoi();
 
     // Rebuild the whole frame of the task which is leaving the CPU. Since we
     // entered this function, the compiler has pushed every general register

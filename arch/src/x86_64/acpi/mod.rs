@@ -1,6 +1,7 @@
 //! The ACPI module
 // According to the documentation of the [`acpi`] crate,
 // we first need to implement a [`Handler`] trait.
+pub mod power;
 use crate::{
     devices::pci::PciCfgAccess, devices::pcie::get_access, memory::MAPPER,
     memory::framealloc::FRAME_ALLOCATOR,
