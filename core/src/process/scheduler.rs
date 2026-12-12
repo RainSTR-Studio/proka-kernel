@@ -27,7 +27,7 @@ pub struct Scheduler {
 
 impl Scheduler {
     /// Create a new scheduler method.
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             queue: Vec::new(),
             sche_idx: 0,
