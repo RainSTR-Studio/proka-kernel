@@ -3,7 +3,7 @@ extern crate alloc;
 use crate::process::ProcControlBlk;
 use crate::process::{PROCTABLE, ProcType, Status};
 use alloc::vec::Vec;
-use spin::Mutex;
+use spin::{Mutex, MutexGuard};
 
 /// Global Scheduler statics
 pub static SCHEDULER: Mutex<Scheduler> = Mutex::new(Scheduler::new());
@@ -100,12 +100,12 @@ impl Scheduler {
         }
 
         // Get each descriptors
+        let mut proctable = PROCTABLE.lock();
         let cur_desc = self.queue[self.sche_idx];
-        let next_slot = self.find_next_ready()?;
+        let next_slot = self.find_next_ready(&proctable)?;
         let next_desc = self.queue[next_slot];
 
         // Get each PCB
-        let mut proctable = PROCTABLE.lock();
         let cur_pidx = proctable.iter().position(|pcb| pcb.id == cur_desc.id)?;
         let next_pidx = proctable.iter().position(|pcb| pcb.id == next_desc.id)?;
 
@@ -127,13 +127,15 @@ impl Scheduler {
         next_proc.status = Status::Running;
 
         self.sche_idx = next_slot;
-
         Some((next_ctx, next_table))
     }
 
     /// Find next ready pcb, round-robin.
     /// Returns index of next ready pcb, or None if none ready.
-    fn find_next_ready(&mut self) -> Option<usize> {
+    fn find_next_ready<'a>(
+        &mut self,
+        table: &'a MutexGuard<'a, Vec<ProcControlBlk>>,
+    ) -> Option<usize> {
         let len = self.queue.len();
         if len == 0 {
             return None;
@@ -142,7 +144,13 @@ impl Scheduler {
         let mut origin = start;
 
         loop {
-            let pcb = self.get_pcb(origin)?;
+            let pcb = {
+                let desc: TaskDescriptor = self.queue[origin];
+                let pidx: usize = table
+                    .iter()
+                    .position(|pcb: &ProcControlBlk| pcb.id == desc.id)?;
+                &table[pidx]
+            };
             match pcb.status {
                 Status::Exited => {
                     // Remove from queue
@@ -163,14 +171,6 @@ impl Scheduler {
                 return None;
             }
         }
-    }
-
-    /// Get queue index task's PCB.
-    fn get_pcb(&self, index: usize) -> Option<ProcControlBlk> {
-        let desc = self.queue[index];
-        let pidx = PROCTABLE.lock().iter().position(|pcb| pcb.id == desc.id)?;
-        let pcb = &PROCTABLE.lock()[pidx];
-        Some(pcb.clone())
     }
 }
 

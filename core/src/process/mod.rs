@@ -1,7 +1,7 @@
 //! General process management entry and definitions.
 extern crate alloc;
 pub mod scheduler;
-use alloc::{vec, vec::Vec, string::String};
+use alloc::{string::String, vec, vec::Vec};
 use core::ops::Range;
 use spin::Mutex;
 

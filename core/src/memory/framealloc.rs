@@ -9,7 +9,6 @@
 //! marks which PFNs are free. `allocate_contiguous` returns the starting PFN
 //! of a run of free frames; the caller (an arch adapter) converts PFN ↔ its
 //! own physical-frame type.
-
 use proka_bootloader::memory::{MemoryMap, MemoryType};
 
 /// The size of one physical page in bytes.
