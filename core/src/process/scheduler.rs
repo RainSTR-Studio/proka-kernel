@@ -9,6 +9,7 @@ use spin::{Mutex, MutexGuard};
 pub static SCHEDULER: Mutex<Scheduler> = Mutex::new(Scheduler::new());
 
 /// The global scheduler.
+#[derive(Debug)]
 pub struct Scheduler {
     /// The scheduler queue.
     queue: Vec<TaskDescriptor>,

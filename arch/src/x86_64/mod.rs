@@ -9,5 +9,6 @@ pub mod memory;
 pub mod process;
 #[cfg(feature = "output_serial")]
 pub mod serial;
+pub mod smp;
 pub mod syscall;
 pub mod tables;
