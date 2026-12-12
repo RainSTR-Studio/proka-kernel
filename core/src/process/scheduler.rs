@@ -1,8 +1,9 @@
 //! Generic scheduler usable value.
 extern crate alloc;
+use crate::process::ProcControlBlk;
 use crate::process::{PROCTABLE, ProcType, Status};
 use alloc::vec::Vec;
-use spin::Mutex;
+use spin::{Mutex, MutexGuard};
 
 /// Global Scheduler statics
 pub static SCHEDULER: Mutex<Scheduler> = Mutex::new(Scheduler::new());
@@ -99,12 +100,12 @@ impl Scheduler {
         }
 
         // Get each descriptors
+        let mut proctable = PROCTABLE.lock();
         let cur_desc = self.queue[self.sche_idx];
-        let next_slot = (self.sche_idx + 1) % len;
+        let next_slot = self.find_next_ready(&proctable)?;
         let next_desc = self.queue[next_slot];
 
         // Get each PCB
-        let mut proctable = PROCTABLE.lock();
         let cur_pidx = proctable.iter().position(|pcb| pcb.id == cur_desc.id)?;
         let next_pidx = proctable.iter().position(|pcb| pcb.id == next_desc.id)?;
 
@@ -126,8 +127,50 @@ impl Scheduler {
         next_proc.status = Status::Running;
 
         self.sche_idx = next_slot;
-
         Some((next_ctx, next_table))
+    }
+
+    /// Find next ready pcb, round-robin.
+    /// Returns index of next ready pcb, or None if none ready.
+    fn find_next_ready<'a>(
+        &mut self,
+        table: &'a MutexGuard<'a, Vec<ProcControlBlk>>,
+    ) -> Option<usize> {
+        let len = self.queue.len();
+        if len == 0 {
+            return None;
+        }
+        let start = (self.sche_idx + 1) % len;
+        let mut origin = start;
+
+        loop {
+            let pcb = {
+                let desc: TaskDescriptor = self.queue[origin];
+                let pidx: usize = table
+                    .iter()
+                    .position(|pcb: &ProcControlBlk| pcb.id == desc.id)?;
+                &table[pidx]
+            };
+            match pcb.status {
+                Status::Exited => {
+                    // Remove from queue
+                    self.remove(origin as u16);
+                    if origin >= self.queue.len() {
+                        origin = 0;
+                    }
+                }
+                Status::Suspend | Status::Running => {
+                    origin = (origin + 1) % self.queue.len();
+                }
+                _ => {
+                    return Some(origin);
+                }
+            }
+            // No ready queue was found...
+            if origin == start {
+                return None;
+            }
+        }
     }
 }
 

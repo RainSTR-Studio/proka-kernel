@@ -32,9 +32,6 @@ pub mod config {
 pub mod acpi;
 pub mod devices;
 pub mod initprt;
-pub mod logger;
-pub mod memory;
-pub mod panic;
+pub mod misc;
 pub mod process;
 pub mod syscall;
-pub mod test;

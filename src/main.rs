@@ -55,12 +55,12 @@ pub extern "C" fn kernel_main() -> ! {
     println!("[INFO] Begin to initialize kernel staff...");
 
     // Re-init the kernel page
-    proka_kernel::memory::init();
-    println!("[INFO] Initialized memory manager.");
+    proka_kernel_arch::memory::init();
+    success!("Initialized memory manager.");
 
     // Init logger for convenient
-    proka_kernel::logger::init(proka_kernel::config::LOG_LEVEL);
-    info!("Initialized log system.");
+    proka_kernel_core::logger::init(proka_kernel::config::LOG_LEVEL);
+    success!("Initialized log system.");
 
     // Start do MMIO mapping
     info!("Starting the device initialization process...");
@@ -69,7 +69,7 @@ pub extern "C" fn kernel_main() -> ! {
 
     // Init ACPI
     info!("Starting to initialize ACPI...");
-    proka_kernel::acpi::init();
+    proka_kernel_arch::acpi::init();
     success!("Completed ACPI initialization process.");
 
     // Init APIC (x86_64)

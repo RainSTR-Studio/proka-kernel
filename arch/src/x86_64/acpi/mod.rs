@@ -1,6 +1,7 @@
 //! The ACPI module
 // According to the documentation of the [`acpi`] crate,
 // we first need to implement a [`Handler`] trait.
+pub mod power;
 use crate::{
     devices::pci::PciCfgAccess, devices::pcie::get_access, memory::MAPPER,
     memory::framealloc::FRAME_ALLOCATOR,
@@ -73,7 +74,7 @@ impl Handler for AcpiHandler {
         &self,
         physical_address: usize,
         size: usize,
-    ) -> acpi::PhysicalMapping<Self, T> {
+    ) -> acpi::RawPhysicalMapping<T> {
         // For mapping, we can just use the mapper to do identity mapping.
         let mut framealloc = FRAME_ALLOCATOR.lock();
         let mut mapper = MAPPER.lock();
@@ -96,16 +97,17 @@ impl Handler for AcpiHandler {
             }
         }
 
-        acpi::PhysicalMapping {
-            physical_start: physical_address,
-            virtual_start: NonNull::new(physical_address as *mut T).unwrap(),
-            region_length: size,
-            mapped_length: size,
-            handler: AcpiHandler,
+        unsafe {
+            acpi::RawPhysicalMapping::new(
+                physical_address,
+                NonNull::new(physical_address as *mut T).unwrap(),
+                size,
+                size,
+            )
         }
     }
 
-    fn unmap_physical_region<T>(_region: &acpi::PhysicalMapping<Self, T>) {
+    unsafe fn unmap_physical_region<T>(&self, _region: acpi::RawPhysicalMapping<T>) {
         // Empty
     }
 

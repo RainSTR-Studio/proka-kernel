@@ -18,7 +18,7 @@ proka-kernel-core = { path = "core" }
 proka-kernel-arch = { path = "arch" }
 
 # 3rd-party dependencies
-acpi = { git = "https://github.com/rust-osdev/acpi.git", branch = "main" }
+acpi = "7.0.0-pre2"
 hadris-fat = { version = "1.2.0", default-features = false, features = ["alloc", "lfn", "read", "sync"] }
 log = "0.4.29"
 num_enum = { version = "0.7.6", default-features = false }

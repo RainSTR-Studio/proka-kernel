@@ -1,6 +1,7 @@
 //! General process management entry and definitions.
 extern crate alloc;
-use alloc::{vec, vec::Vec};
+pub mod scheduler;
+use alloc::{string::String, vec, vec::Vec};
 use core::ops::Range;
 use spin::Mutex;
 
@@ -8,6 +9,7 @@ use spin::Mutex;
 pub static PROCTABLE: Mutex<Vec<ProcControlBlk>> = Mutex::new(Vec::new());
 
 /// Process Control Block.
+#[derive(Debug, Clone)]
 pub struct ProcControlBlk {
     /* Metadata */
     /// The process type.
@@ -44,7 +46,11 @@ pub struct ProcControlBlk {
 }
 
 /// Thread Control Block.
+#[derive(Debug, Clone)]
 pub struct ThreadControlBlk {
+    /// Thread name.
+    pub name: String,
+
     /// Thread register context.
     pub context: Vec<usize>,
 }
@@ -55,7 +61,8 @@ impl ThreadControlBlk {
     /// A length of the context is required.
     pub fn new(len: usize) -> Self {
         let context = vec![0; len];
-        Self { context }
+        let name = String::from("unnamed");
+        Self { context, name }
     }
 }
 
@@ -69,6 +76,12 @@ pub enum Status {
 
     /// Means the process is now running.
     Running = 1,
+
+    /// Means the process has been suspended.
+    Suspend = 2,
+
+    /// Means the process has been exited.
+    Exited = 3,
 }
 
 /// The type of processes.

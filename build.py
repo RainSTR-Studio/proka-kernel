@@ -133,7 +133,7 @@ def main():
     parser = argparse.ArgumentParser(description="Proka Kernel build script")
     parser.add_argument(
         "target", nargs="?", default="all",
-        choices=["all", "clean", "clippy", "fmt", "menuconfig", "doc", "docs-clean"],
+        choices=["all", "clean", "clippy", "fmt", "menuconfig"],
         help="Build target (default: all)",
     )
     parser.add_argument(

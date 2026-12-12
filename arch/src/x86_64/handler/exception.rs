@@ -6,8 +6,7 @@ use crate::memory::framealloc::FRAME_ALLOCATOR;
 use crate::process::ProcType;
 use core::arch::asm;
 use proka_kernel_core::println;
-use proka_kernel_core::process::PROCTABLE;
-use proka_kernel_core::scheduler::SCHEDULER;
+use proka_kernel_core::process::{PROCTABLE, scheduler::SCHEDULER};
 use x86_64::structures::paging::{
     FrameAllocator, MappedPageTable, Mapper, Page, PageTable, PageTableFlags, Size4KiB,
 };

@@ -1,5 +1,6 @@
 //! The process system.
 extern crate alloc;
+pub mod scheduler;
 use crate::memory::IdentityPageTableMapper;
 use crate::memory::PDPT_HPROC_ADDR;
 use crate::memory::PML4_ADDR;
@@ -10,9 +11,9 @@ use alloc::{vec, vec::Vec};
 use log::{trace, warn};
 use proka_exec::sections::SectionFlag;
 use proka_exec::{Parser, header::ExecMode};
+use proka_kernel_core::process::scheduler::{SCHEDULER, TaskDescriptor};
 use proka_kernel_core::process::{PROCTABLE, ProcControlBlk, ThreadControlBlk};
 pub use proka_kernel_core::process::{ProcType, Status};
-use proka_kernel_core::scheduler::{SCHEDULER, TaskDescriptor};
 use x86_64::registers::rflags::RFlags;
 use x86_64::structures::paging::mapper::CleanUp;
 use x86_64::structures::paging::{
