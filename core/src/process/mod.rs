@@ -1,7 +1,7 @@
 //! General process management entry and definitions.
 extern crate alloc;
 pub mod scheduler;
-use alloc::{vec, vec::Vec};
+use alloc::{vec, vec::Vec, string::String};
 use core::ops::Range;
 use spin::Mutex;
 
@@ -48,6 +48,9 @@ pub struct ProcControlBlk {
 /// Thread Control Block.
 #[derive(Debug, Clone)]
 pub struct ThreadControlBlk {
+    /// Thread name.
+    pub name: String,
+
     /// Thread register context.
     pub context: Vec<usize>,
 }
@@ -58,7 +61,8 @@ impl ThreadControlBlk {
     /// A length of the context is required.
     pub fn new(len: usize) -> Self {
         let context = vec![0; len];
-        Self { context }
+        let name = String::from("unnamed");
+        Self { context, name }
     }
 }
 

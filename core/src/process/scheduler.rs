@@ -102,7 +102,6 @@ impl Scheduler {
         // Get each descriptors
         let cur_desc = self.queue[self.sche_idx];
         let next_slot = self.find_next_ready()?;
-
         let next_desc = self.queue[next_slot];
 
         // Get each PCB
