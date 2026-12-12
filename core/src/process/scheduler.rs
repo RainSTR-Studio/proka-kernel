@@ -159,7 +159,7 @@ impl Scheduler {
                         origin = 0;
                     }
                 }
-                Status::Suspend => {
+                Status::Suspend | Status::Running => {
                     origin = (origin + 1) % self.queue.len();
                 }
                 _ => {

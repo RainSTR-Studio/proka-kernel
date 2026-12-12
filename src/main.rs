@@ -56,11 +56,11 @@ pub extern "C" fn kernel_main() -> ! {
 
     // Re-init the kernel page
     proka_kernel_arch::memory::init();
-    println!("[INFO] Initialized memory manager.");
+    success!("Initialized memory manager.");
 
     // Init logger for convenient
     proka_kernel_core::logger::init(proka_kernel::config::LOG_LEVEL);
-    info!("Initialized log system.");
+    success!("Initialized log system.");
 
     // Start do MMIO mapping
     info!("Starting the device initialization process...");
