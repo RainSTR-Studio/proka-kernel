@@ -4,15 +4,19 @@ version = 4
 
 [[package]]
 name = "acpi"
-version = "6.1.1"
-source = "git+https://github.com/rust-osdev/acpi.git?branch=main#daf6df93de7a3f03402bdd7e51a2aced5fa48338"
+version = "7.0.0-pre2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ea29996baf40c2ea61ac0aa2494a57366872be3316ad5bfc57fe174b320939e"
 dependencies = [
  "bit_field",
  "bitflags 2.13.1",
  "byteorder",
+ "lock_api",
  "log",
  "pci_types",
+ "smallvec",
  "spinning_top",
+ "static_assertions",
 ]
 
 [[package]]
@@ -518,6 +522,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "smallvec"
+version = "1.16.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+[[package]]
 name = "spin"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -543,6 +553,12 @@ checksum = "d96d2d1d716fb500937168cc09353ffdc7a012be8475ac7308e1bdf0e3923300"
 dependencies = [
  "lock_api",
 ]
+
+[[package]]
+name = "static_assertions"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "syn"
