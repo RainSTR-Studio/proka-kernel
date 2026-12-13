@@ -1,8 +1,11 @@
 //! CPU multiple processor support.
 extern crate alloc;
+pub mod trampoline;
 use crate::acpi::ACPI_PLATFORM;
+use crate::memory::framealloc::FRAME_ALLOCATOR;
 use acpi::sdt::madt::{Madt, MadtEntry};
 use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 use core::ops::{Index, IndexMut};
 use core::pin::Pin;
 use log::{debug, warn};
@@ -180,18 +183,57 @@ pub fn init() {
         LAPIC_TO_CPU.call_once(|| map);
     }
 
+    // Check: is table empty
+    if LAPIC_TO_CPU.get().unwrap().is_empty() {
+        return;
+    }
+
     // Wake APs.
     //
     // Since we have initialized LAPIC for BSP, we could send
     // SINI to let CPU jump to specified trampoline.
     {
-        // First, copy trampoline code to 0x20000.
+        // First, prepare independent stack for each core.
+        let mut base = Vec::new();
+        for _ in 0..LAPIC_TO_CPU.get().unwrap().len() {
+            let addr = FRAME_ALLOCATOR
+                .lock()
+                .allocate_contiguous(16)
+                .expect("Failed to allocate each CPU core")
+                .start_address()
+                .as_u64();
+            base.push(addr + 0xfff0);
+        }
+
+        // Then, copy trampoline code to 0x20000.
         unsafe {
             let dst = core::slice::from_raw_parts_mut(0x20000 as *mut u8, TRAMP_CODE.len());
             dst.copy_from_slice(TRAMP_CODE);
-        };
+            debug!("Trampline code copied");
+
+            // Copy Rust stub addr to 0x30000
+            let ptr = 0x30000 as *mut u64;
+            ptr.write_volatile(trampoline::trampoline as *const () as u64);
+
+            // Copy each core stack address to 0x30100
+            for (i, &val) in base.iter().enumerate() {
+                let ptr = (0x30100 + i * 8) as *mut u64;
+                ptr.write_volatile(val);
+            }
+
+            // Copy CPU length to 0x30200
+            (0x30200 as *mut u64).write_volatile(LAPIC_TO_CPU.get().unwrap().len() as u64);
+
+            // Copy mapping table to 0x30208
+            for (i, (lapic_id, cpu_idx)) in LAPIC_TO_CPU.get().unwrap().iter().enumerate() {
+                let ptr = 0x30208 + i * 8;
+                (ptr as *mut u32).write_volatile(*lapic_id);
+                ((ptr + 4) as *mut u32).write_volatile(*cpu_idx as u32);
+            }
+        }
 
         // Then, invoke SIPI
+        debug!("Waking APs...");
         let lapic = &mut CPUS.lock()[0].lapic;
         unsafe {
             lapic.send_init_ipi_all();
