@@ -1,5 +1,7 @@
 //! 64-bit AP trampoline.
+use crate::smp::{CPUS, LAPIC_TO_CPU};
 use core::arch::naked_asm;
+use proka_kernel_core::process::scheduler::Scheduler;
 
 #[unsafe(naked)]
 pub extern "C" fn trampoline() {
@@ -62,5 +64,26 @@ pub extern "C" fn trampoline() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn ap_entry() {
-    loop {}
+    // Initialize LAPIC and scheduler
+    let lapic = crate::lapic::set_lapic();
+    let scheduler = Scheduler::new();
+
+    // Get index through map
+    let id = unsafe { lapic.id() };
+    let index = *LAPIC_TO_CPU.get().unwrap().get(&id).unwrap();
+
+    // Construct CPU Context
+    {
+        let context = &mut CPUS.lock()[index];
+        context.scheduler = scheduler;
+        context.lapic = lapic;
+        context.present = true;
+    }
+
+    // Wait till CPU invokation
+    crate::cpu::enable_interrupts();
+
+    loop {
+        crate::cpu::hlt();
+    }
 }

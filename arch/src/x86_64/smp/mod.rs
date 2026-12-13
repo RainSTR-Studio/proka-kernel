@@ -121,6 +121,7 @@ impl IndexMut<usize> for CpuContextTable {
 }
 
 /// Current context of this CPU.
+#[repr(C)]
 #[derive(Debug)]
 pub struct CpuContext {
     /// Is this context present
@@ -207,9 +208,9 @@ pub fn init() {
 
         // Then, copy trampoline code to 0x20000.
         unsafe {
+            debug!("Copying trampoline and info...");
             let dst = core::slice::from_raw_parts_mut(0x20000 as *mut u8, TRAMP_CODE.len());
             dst.copy_from_slice(TRAMP_CODE);
-            debug!("Trampline code copied");
 
             // Copy Rust stub addr to 0x30000
             let ptr = 0x30000 as *mut u64;
@@ -233,7 +234,7 @@ pub fn init() {
         }
 
         // Then, invoke SIPI
-        debug!("Waking APs...");
+        debug!("Waking each APs...");
         let lapic = &mut CPUS.lock()[0].lapic;
         unsafe {
             lapic.send_init_ipi_all();
@@ -242,6 +243,7 @@ pub fn init() {
     }
 
     // Setup GS base
+    debug!("Setting GS base...");
     let cpus_base = &CPUS;
     let addr: *const Mutex<CpuContextTable> = cpus_base;
     let gs_base = VirtAddr::new(addr as u64);

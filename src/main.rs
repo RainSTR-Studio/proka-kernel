@@ -43,6 +43,7 @@ pub extern "C" fn kernel_main() -> ! {
     }
 
     // Init serial
+    #[cfg(feature = "output_serial")]
     proka_kernel_arch::serial::register_hook();
 
     // Print messages
