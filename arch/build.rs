@@ -69,6 +69,18 @@ compile_error!("You are trying to compile this project by using an unsupported a
         .arg("2024")
         .status()?;
 
+    // Compile the ASM trampoline (x86_64 only)
+    #[cfg(target_arch = "x86_64")]
+    {
+        Command::new("nasm")
+            .arg("-f")
+            .arg("bin")
+            .arg("-o")
+            .arg("../target/trampoline.o")
+            .arg("src/x86_64/smp/trampoline.asm")
+            .status()?;
+    }
+
     Ok(())
 }
 

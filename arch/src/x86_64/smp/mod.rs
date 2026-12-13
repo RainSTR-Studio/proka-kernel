@@ -5,6 +5,7 @@ use acpi::sdt::madt::{Madt, MadtEntry};
 use alloc::collections::BTreeMap;
 use core::ops::{Index, IndexMut};
 use core::pin::Pin;
+use log::{debug, warn};
 use proka_kernel_core::process::scheduler::Scheduler;
 use spin::{Mutex, Once};
 use x2apic::lapic::LocalApic;
@@ -12,6 +13,9 @@ use x86_64::{VirtAddr, registers::model_specific::KernelGsBase};
 
 /// Max CPUs count supported.
 pub const MAX_CPUS: usize = 256;
+
+/// Trampoline machine code.
+pub static TRAMP_CODE: &[u8] = include_bytes!("../../../../target/trampoline.o");
 
 /// Contexts of each CPU.
 ///
@@ -75,7 +79,7 @@ impl CpuContextTable {
 
     /// Get **MUTABLE** CPU context.
     ///
-    /// Will return `None` if not present.
+    /// Will return `None` if index invalid..
     pub fn get_context_mut(&mut self, index: usize) -> Option<&'static mut CpuContext> {
         // Check: is index out of bounds
         if index >= MAX_CPUS {
@@ -86,15 +90,11 @@ impl CpuContextTable {
         let addr: usize = self.raw.as_mut_ptr() as usize + index * size_of::<CpuContext>();
         let context = unsafe { &mut *(addr as *mut CpuContext) };
 
-        // Check: is present
-        if !context.present {
-            return None;
-        }
-
         Some(context)
     }
 }
 
+// Convenince implementations
 impl Index<usize> for CpuContextTable {
     type Output = CpuContext;
 
@@ -135,9 +135,10 @@ pub fn init() {
     // Initialize BSP LAPIC first
     {
         let mut cpus = CPUS.lock();
-        let bsp_ctx = cpus.get_context_mut(0).unwrap();
+        let bsp_ctx = &mut cpus[0];
         bsp_ctx.lapic = crate::lapic::set_lapic();
         bsp_ctx.scheduler = Scheduler::new();
+        bsp_ctx.present = true;
     }
 
     // Get each LAPIC ID from MADT table.
@@ -150,18 +151,53 @@ pub fn init() {
                 .as_ptr()
         };
         let mut map = BTreeMap::new();
+        let current_id = unsafe { &CPUS.lock()[0].lapic.id() };
         for (index, entry) in unsafe { Pin::new_unchecked(madt) }.entries().enumerate() {
+            debug!("Detected independent MADT, index {index}");
             // x2APIC first, next is xAPIC
             match entry {
-                MadtEntry::LocalX2Apic(lapic) => map.insert(lapic.x2apic_id, index + 1),
-                MadtEntry::LocalApic(lapic) => map.insert(lapic.apic_id as u32, index + 1),
-                _ => panic!("No xAPIC/x2APIC was found."),
+                MadtEntry::LocalX2Apic(lapic) => {
+                    let id = lapic.x2apic_id;
+
+                    // Check: is this MADT refer to BSP
+                    if id != *current_id {
+                        map.insert(id, index);
+                        debug!("Inserted {} as CPU slot {} (x2APIC)", id, index);
+                    }
+                }
+                MadtEntry::LocalApic(lapic) => {
+                    let id = lapic.apic_id as u32;
+
+                    // Check: is this MADT refer to BSP
+                    if id != *current_id {
+                        map.insert(id, index);
+                        debug!("Inserted {} as CPU slot {} (xAPIC)", id, index);
+                    }
+                }
+                _ => warn!("No xAPIC/x2APIC was found in this MADT."),
             };
         }
         LAPIC_TO_CPU.call_once(|| map);
     }
 
-    // TODO: Wake APs
+    // Wake APs.
+    //
+    // Since we have initialized LAPIC for BSP, we could send
+    // SINI to let CPU jump to specified trampoline.
+    {
+        // First, copy trampoline code to 0x20000.
+        unsafe {
+            let dst = core::slice::from_raw_parts_mut(0x20000 as *mut u8, TRAMP_CODE.len());
+            dst.copy_from_slice(TRAMP_CODE);
+        };
+
+        // Then, invoke SIPI
+        let lapic = &mut CPUS.lock()[0].lapic;
+        unsafe {
+            lapic.send_init_ipi_all();
+            lapic.send_sipi_all(0x20); // 0x20000
+        }
+    }
 
     // Setup GS base
     let cpus_base = &CPUS;
