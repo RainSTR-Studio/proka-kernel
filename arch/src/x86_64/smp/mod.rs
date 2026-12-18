@@ -8,8 +8,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::ops::{Index, IndexMut};
 use core::pin::Pin;
-use log::{debug, warn};
-use proka_kernel_core::process::scheduler::Scheduler;
+use log::{debug, info};
 use spin::{Mutex, Once};
 use x2apic::lapic::LocalApic;
 use x86_64::{VirtAddr, registers::model_specific::KernelGsBase};
@@ -27,10 +26,25 @@ pub static TRAMP_CODE: &[u8] = include_bytes!("../../../../target/trampoline.o")
 ///
 /// Here we use a struct `CpuContextTable` to wrap the method
 /// to access each core.
-pub static CPUS: Mutex<CpuContextTable> = Mutex::new(CpuContextTable::new());
+pub static CPUS: SmpStaff = SmpStaff::new();
 
-/// Mapping between LAPIC ID nad CPU index
-pub static LAPIC_TO_CPU: Once<BTreeMap<u32, usize>> = Once::new();
+/// Set of each SMP essential staff.
+pub struct SmpStaff {
+    /// CPU context.
+    pub cpu_context: Mutex<CpuContextTable>,
+
+    /// LAPIC to CPU index map.
+    pub lapic_to_cpu: Once<BTreeMap<u32, usize>>,
+}
+
+impl SmpStaff {
+    pub const fn new() -> Self {
+        Self {
+            cpu_context: Mutex::new(CpuContextTable::new()),
+            lapic_to_cpu: Once::new(),
+        }
+    }
+}
 
 /// Wrapper of CPU contexts.
 #[derive(Debug)]
@@ -129,24 +143,23 @@ pub struct CpuContext {
 
     /// LAPIC instance.
     pub lapic: LocalApic,
-
-    /// Schedule of this CPU core.
-    pub scheduler: Scheduler,
 }
 
 /// Initializator of SMP.
 pub fn init() {
     // Initialize BSP LAPIC first
     {
-        let mut cpus = CPUS.lock();
+        let mut cpus = CPUS.cpu_context.lock();
+        let mut lapic = crate::lapic::set_lapic();
+        unsafe { lapic.enable() }
         let bsp_ctx = &mut cpus[0];
-        bsp_ctx.lapic = crate::lapic::set_lapic();
-        bsp_ctx.scheduler = Scheduler::new();
+        bsp_ctx.lapic = lapic;
         bsp_ctx.present = true;
     }
 
     // Get each LAPIC ID from MADT table.
     {
+        // Append BSP
         let madt = unsafe {
             &*ACPI_PLATFORM
                 .tables
@@ -155,7 +168,14 @@ pub fn init() {
                 .as_ptr()
         };
         let mut map = BTreeMap::new();
-        let current_id = unsafe { &CPUS.lock()[0].lapic.id() };
+        let current_id = unsafe { &CPUS.cpu_context.lock()[0].lapic.id() };
+
+        // Append BSP
+        unsafe {
+            let id = CPUS.cpu_context.lock()[0].lapic.id();
+            map.insert(id, 0);
+        }
+
         for (index, entry) in unsafe { Pin::new_unchecked(madt) }.entries().enumerate() {
             debug!("Detected independent MADT, index {index}");
             // x2APIC first, next is xAPIC
@@ -166,7 +186,7 @@ pub fn init() {
                     // Check: is this MADT refer to BSP
                     if id != *current_id {
                         map.insert(id, index);
-                        debug!("Inserted {} as CPU slot {} (x2APIC)", id, index);
+                        debug!("Found a core in x2APIC: ID={id}, indexed as {index} in ProkaOS.");
                     }
                 }
                 MadtEntry::LocalApic(lapic) => {
@@ -175,17 +195,21 @@ pub fn init() {
                     // Check: is this MADT refer to BSP
                     if id != *current_id {
                         map.insert(id, index);
-                        debug!("Inserted {} as CPU slot {} (xAPIC)", id, index);
+                        debug!("Found a core in xAPIC: ID={id}, indexed as {index} in ProkaOS.");
                     }
                 }
-                _ => warn!("No xAPIC/x2APIC was found in this MADT."),
+                _ => debug!("No xAPIC/x2APIC was found in this MADT({index})."),
             };
         }
-        LAPIC_TO_CPU.call_once(|| map);
+        info!(
+            "Totally detected {} cores of CPU in this machine.",
+            &map.len() + 1
+        );
+        CPUS.lapic_to_cpu.call_once(|| map);
     }
 
     // Check: is table empty
-    if LAPIC_TO_CPU.get().unwrap().is_empty() {
+    if CPUS.lapic_to_cpu.get().unwrap().is_empty() {
         return;
     }
 
@@ -196,7 +220,7 @@ pub fn init() {
     {
         // First, prepare independent stack for each core.
         let mut base = Vec::new();
-        for _ in 0..LAPIC_TO_CPU.get().unwrap().len() {
+        for _ in 0..CPUS.lapic_to_cpu.get().unwrap().len() {
             let addr = FRAME_ALLOCATOR
                 .lock()
                 .allocate_contiguous(16)
@@ -223,10 +247,10 @@ pub fn init() {
             }
 
             // Copy CPU length to 0x30200
-            (0x30200 as *mut u64).write_volatile(LAPIC_TO_CPU.get().unwrap().len() as u64);
+            (0x30200 as *mut u64).write_volatile(CPUS.lapic_to_cpu.get().unwrap().len() as u64);
 
             // Copy mapping table to 0x30208
-            for (i, (lapic_id, cpu_idx)) in LAPIC_TO_CPU.get().unwrap().iter().enumerate() {
+            for (i, (lapic_id, cpu_idx)) in CPUS.lapic_to_cpu.get().unwrap().iter().enumerate() {
                 let ptr = 0x30208 + i * 8;
                 (ptr as *mut u32).write_volatile(*lapic_id);
                 ((ptr + 4) as *mut u32).write_volatile(*cpu_idx as u32);
@@ -235,7 +259,7 @@ pub fn init() {
 
         // Then, invoke SIPI
         debug!("Waking each APs...");
-        let lapic = &mut CPUS.lock()[0].lapic;
+        let lapic = &mut CPUS.cpu_context.lock()[0].lapic;
         unsafe {
             lapic.send_init_ipi_all();
             lapic.send_sipi_all(0x20); // 0x20000
@@ -244,7 +268,7 @@ pub fn init() {
 
     // Setup GS base
     debug!("Setting GS base...");
-    let cpus_base = &CPUS;
+    let cpus_base = &CPUS.cpu_context;
     let addr: *const Mutex<CpuContextTable> = cpus_base;
     let gs_base = VirtAddr::new(addr as u64);
     KernelGsBase::write(gs_base);

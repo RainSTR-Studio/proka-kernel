@@ -34,4 +34,3 @@ pub mod devices;
 pub mod initprt;
 pub mod misc;
 pub mod process;
-pub mod syscall;

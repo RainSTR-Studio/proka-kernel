@@ -1,7 +1,8 @@
 //! 64-bit AP trampoline.
-use crate::smp::{CPUS, LAPIC_TO_CPU};
+use crate::smp::{CPUS, CpuContext, CpuContextTable};
 use core::arch::naked_asm;
-use proka_kernel_core::process::scheduler::Scheduler;
+use spin::Mutex;
+use x86_64::{VirtAddr, registers::model_specific::KernelGsBase};
 
 #[unsafe(naked)]
 pub extern "C" fn trampoline() {
@@ -66,22 +67,35 @@ pub extern "C" fn trampoline() {
 pub extern "C" fn ap_entry() {
     // Initialize LAPIC and scheduler
     let lapic = crate::lapic::set_lapic();
-    let scheduler = Scheduler::new();
 
     // Get index through map
     let id = unsafe { lapic.id() };
-    let index = *LAPIC_TO_CPU.get().unwrap().get(&id).unwrap();
+    let index = *CPUS.lapic_to_cpu.get().unwrap().get(&id).unwrap();
 
     // Construct CPU Context
     {
-        let context = &mut CPUS.lock()[index];
-        context.scheduler = scheduler;
+        let context = &mut CPUS.cpu_context.lock()[index];
         context.lapic = lapic;
         context.present = true;
     }
 
+    // Set up this core's GS base.
+    {
+        // Calculate the address that we shall store...
+        let cpus_base = &CPUS.cpu_context;
+        let addr_ptr: *const Mutex<CpuContextTable> = cpus_base;
+        let addr = addr_ptr as u64 + (index * size_of::<CpuContext>()) as u64;
+
+        // Store to `KernelGsBase`
+        let gs_base = VirtAddr::new(addr as u64);
+        KernelGsBase::write(gs_base);
+    }
+
+    // Then init syscall
+    // crate::syscall::init();
+
     // Wait till CPU invokation
-    crate::cpu::enable_interrupts();
+    // crate::cpu::enable_interrupts();
 
     loop {
         crate::cpu::hlt();

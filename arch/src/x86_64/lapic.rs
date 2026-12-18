@@ -21,9 +21,7 @@ pub fn set_lapic() -> LocalApic {
     lapic_cfg.timer_vector(0x30);
     lapic_cfg.spurious_vector(0xF0);
     lapic_cfg.error_vector(0xF1);
-    let mut lapic = lapic_cfg.build().unwrap();
-    unsafe { lapic.enable() }
-    lapic
+    lapic_cfg.build().unwrap()
 }
 
 pub fn eoi() {}

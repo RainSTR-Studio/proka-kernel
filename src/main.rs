@@ -80,7 +80,7 @@ pub extern "C" fn kernel_main() -> ! {
 
     // Init syscall
     info!("Starting to initialize syscall module...");
-    proka_kernel::syscall::init();
+    proka_kernel_arch::syscall::init();
     success!("Successfully initialized syscall.");
 
     // Time to parse INITPRT!
