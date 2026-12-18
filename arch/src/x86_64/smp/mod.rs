@@ -11,6 +11,7 @@ use core::pin::Pin;
 use log::{debug, info};
 use spin::{Mutex, Once};
 use x2apic::lapic::LocalApic;
+use x86_64::structures::gdt::SegmentSelector;
 use x86_64::{VirtAddr, registers::model_specific::KernelGsBase};
 
 /// Max CPUs count supported.
@@ -86,11 +87,6 @@ impl CpuContextTable {
             &*(addr as *const CpuContext)
         };
 
-        // Check: is present
-        if !context.present {
-            return None;
-        }
-
         Some(context)
     }
 
@@ -143,6 +139,9 @@ pub struct CpuContext {
 
     /// LAPIC instance.
     pub lapic: LocalApic,
+
+    /// TSS Segment selector.
+    pub tss: SegmentSelector,
 }
 
 /// Initializator of SMP.
