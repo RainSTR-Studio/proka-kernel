@@ -23,8 +23,10 @@ jobs:
           components: rustfmt, clippy
           target: x86_64-unknown-none
 
-      - name: Install Cargo Anaxa
-        run: cargo install cargo-anaxa
+      - name: Install Other Components
+        run: |
+          cargo install cargo-anaxa
+          sudo apt install nasm
 
       - name: Format check
         run: cargo fmt --all --check

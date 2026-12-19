@@ -43,6 +43,7 @@ pub extern "C" fn kernel_main() -> ! {
     }
 
     // Init serial
+    #[cfg(feature = "output_serial")]
     proka_kernel_arch::serial::register_hook();
 
     // Print messages
@@ -72,14 +73,14 @@ pub extern "C" fn kernel_main() -> ! {
     proka_kernel_arch::acpi::init();
     success!("Completed ACPI initialization process.");
 
-    // Init APIC (x86_64)
-    info!("Initializing APIC...");
-    proka_kernel_arch::lapic::init();
-    success!("Completed APIC initialization.");
+    // Init SMP
+    info!("Initializing SMP (including APIC)...");
+    proka_kernel_arch::smp::init();
+    success!("Completed SMP initialization.");
 
     // Init syscall
     info!("Starting to initialize syscall module...");
-    proka_kernel::syscall::init();
+    proka_kernel_arch::syscall::init();
     success!("Successfully initialized syscall.");
 
     // Time to parse INITPRT!
