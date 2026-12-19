@@ -1,5 +1,8 @@
 //! 64-bit AP trampoline.
-use crate::smp::{CPUS, CpuContext, CpuContextTable};
+use crate::{
+    smp::{CPUS, CpuContext, CpuContextTable},
+    tables::{gdt::GDT, idt::IDT},
+};
 use core::arch::naked_asm;
 use spin::Mutex;
 use x86_64::{VirtAddr, registers::model_specific::KernelGsBase};
@@ -65,18 +68,31 @@ pub extern "C" fn trampoline() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn ap_entry() {
+    // Init GDT/IDT
+    GDT.0.load();
+    IDT.load();
+
     // Initialize LAPIC and scheduler
     let lapic = crate::lapic::set_lapic();
 
     // Get index through map
-    let id = unsafe { lapic.id() };
+    let id = crate::lapic::id();
     let index = *CPUS.lapic_to_cpu.get().unwrap().get(&id).unwrap();
 
-    // Construct CPU Context
     {
+        // Construct CPU Context
         let context = &mut CPUS.cpu_context.lock()[index];
         context.lapic = lapic;
         context.present = true;
+
+        // Load TR
+        unsafe {
+            core::arch::asm!(
+                "ltr {0:x}",
+                in(reg) context.tss.0,
+                options(nostack, preserves_flags)
+            )
+        }
     }
 
     // Set up this core's GS base.

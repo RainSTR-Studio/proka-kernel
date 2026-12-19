@@ -2,7 +2,7 @@
 pub mod memory;
 pub mod power;
 pub mod process;
-use crate::{handler::syscall_entry, smp::CPUS, tables::gdt::GDT};
+use crate::{handler::syscall_entry, tables::gdt::GDT};
 use proka_kernel_core::syscall::{SYSCALL, SyscallEntry};
 use x86_64::{
     VirtAddr,
@@ -14,14 +14,8 @@ use x86_64::{
 
 /// Syscall initializator.
 pub fn init() {
-    // Get index
-    let index = unsafe {
-        let id = crate::lapic::set_lapic().id();
-        *CPUS.lapic_to_cpu.get().unwrap().get(&id).unwrap()
-    };
-
     // Initialize registers.
-    init_reg(index);
+    init_reg();
 
     // Set up kernel syscall
     // Generic half: register the kernel's own syscalls.
@@ -56,7 +50,7 @@ pub fn init() {
 ///
 /// This is the architecture-specific half of syscall setup; the generic
 /// syscall registration table lives in `proka_kernel_core::syscall`.
-fn init_reg(_index: usize) {
+pub fn init_reg() {
     // Firstly, update STAR registers
     let sel = GDT.1;
     Star::write(

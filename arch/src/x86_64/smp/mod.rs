@@ -3,6 +3,7 @@ extern crate alloc;
 pub mod trampoline;
 use crate::acpi::ACPI_PLATFORM;
 use crate::memory::framealloc::FRAME_ALLOCATOR;
+use crate::tables::tss::TSS;
 use acpi::sdt::madt::{Madt, MadtEntry};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -11,8 +12,9 @@ use core::pin::Pin;
 use log::{debug, info};
 use spin::{Mutex, Once};
 use x2apic::lapic::LocalApic;
+use x86_64::VirtAddr;
 use x86_64::structures::gdt::SegmentSelector;
-use x86_64::{VirtAddr, registers::model_specific::KernelGsBase};
+use x86_64::structures::tss::TaskStateSegment;
 
 /// Max CPUs count supported.
 pub const MAX_CPUS: usize = 256;
@@ -202,13 +204,13 @@ pub fn init() {
         }
         info!(
             "Totally detected {} cores of CPU in this machine.",
-            &map.len() + 1
+            &map.len()
         );
         CPUS.lapic_to_cpu.call_once(|| map);
     }
 
-    // Check: is table empty
-    if CPUS.lapic_to_cpu.get().unwrap().is_empty() {
+    // Check: is table contains only BSP
+    if CPUS.lapic_to_cpu.get().unwrap().len() <= 1 {
         return;
     }
 
@@ -218,15 +220,36 @@ pub fn init() {
     // SINI to let CPU jump to specified trampoline.
     {
         // First, prepare independent stack for each core.
+        // NOTE: Starting from 1 is to skip BSP
         let mut base = Vec::new();
-        for _ in 0..CPUS.lapic_to_cpu.get().unwrap().len() {
+        for i in 1..CPUS.lapic_to_cpu.get().unwrap().len() {
             let addr = FRAME_ALLOCATOR
                 .lock()
-                .allocate_contiguous(16)
+                .allocate_contiguous(32)
                 .expect("Failed to allocate each CPU core")
                 .start_address()
                 .as_u64();
+
+            /* The idea of mem alloc is:
+             * ############################
+             * [ IST area ][ Common area ]
+             * H      |0x10000|          L
+             * ############################
+             */
+            // Push to base address
             base.push(addr + 0xfff0);
+
+            // Set up in TSS
+            let mut tss = TaskStateSegment::new();
+            tss.privilege_stack_table[0] = VirtAddr::new(addr + 0x17ff0);
+            tss.interrupt_stack_table[0] = VirtAddr::new(addr + 0x17ff0);
+            tss.interrupt_stack_table[1] = VirtAddr::new(addr + 0x1fff0);
+
+            // Set into specified index
+            unsafe {
+                let arr = &mut *TSS.get();
+                arr[i] = tss;
+            }
         }
 
         // Then, copy trampoline code to 0x20000.
@@ -262,13 +285,7 @@ pub fn init() {
         unsafe {
             lapic.send_init_ipi_all();
             lapic.send_sipi_all(0x20); // 0x20000
+            for _ in 0..0xFFFFFFFFu32 {}
         }
     }
-
-    // Setup GS base
-    debug!("Setting GS base...");
-    let cpus_base = &CPUS.cpu_context;
-    let addr: *const Mutex<CpuContextTable> = cpus_base;
-    let gs_base = VirtAddr::new(addr as u64);
-    KernelGsBase::write(gs_base);
 }

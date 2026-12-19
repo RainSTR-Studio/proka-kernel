@@ -1,6 +1,9 @@
 //! LAPIC module.
 use x2apic::lapic::{LocalApic, LocalApicBuilder, TimerDivide, TimerMode, xapic_base};
-use x86_64::instructions::port::Port;
+use x86_64::{
+    instructions::port::Port,
+    registers::model_specific::{ApicBase, ApicBaseFlags},
+};
 
 // Get up current core's LAPIC and return its instance.
 pub fn set_lapic() -> LocalApic {
@@ -25,3 +28,19 @@ pub fn set_lapic() -> LocalApic {
 }
 
 pub fn eoi() {}
+
+/// Get LAPIC id
+pub fn id() -> u32 {
+    // Get LAPIC and x2APIC status
+    let lapic = set_lapic();
+    let is_x2apic = {
+        let (_, flags) = ApicBase::read();
+        flags.contains(ApicBaseFlags::X2APIC_ENABLE)
+    };
+
+    if is_x2apic {
+        unsafe { lapic.id() }
+    } else {
+        unsafe { (lapic.id() >> 24) & 0xff }
+    }
+}
