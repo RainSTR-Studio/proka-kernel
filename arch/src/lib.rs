@@ -6,6 +6,7 @@
     allow(unused)
 )]
 #![cfg_attr(target_arch = "x86_64", feature(abi_x86_interrupt))]
+#![feature(sync_unsafe_cell)]
 #![allow(clippy::empty_loop)]
 
 #[doc = "x86_64 specified library."]

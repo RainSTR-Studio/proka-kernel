@@ -1,8 +1,9 @@
 //! x86_64 specific syscall initializator.
 pub mod memory;
+pub mod power;
 pub mod process;
-
 use crate::{handler::syscall_entry, tables::gdt::GDT};
+use proka_kernel_core::syscall::{SYSCALL, SyscallEntry};
 use x86_64::{
     VirtAddr,
     registers::{
@@ -10,6 +11,40 @@ use x86_64::{
         rflags::RFlags,
     },
 };
+
+/// Syscall initializator.
+pub fn init() {
+    // Initialize registers.
+    init_reg();
+
+    // Set up kernel syscall
+    // Generic half: register the kernel's own syscalls.
+    // For syscall 0 (process management)
+    SYSCALL.write().push(SyscallEntry {
+        sysnum: 0,
+        page_table: 0x100000,
+        stack: 0xffff8000005ffff0,
+        entry: crate::syscall::process::process,
+    });
+
+    // For syscall 1 (power action)
+    SYSCALL.write().push(SyscallEntry {
+        sysnum: 1,
+        page_table: 0x100000,
+        stack: 0xffff8000005ffff0,
+        entry: self::power::power,
+    });
+
+    // For syscall 2 (memory allocation)
+    SYSCALL.write().push(SyscallEntry {
+        sysnum: 2,
+        page_table: 0x100000,
+        stack: 0xffff8000005ffff0,
+        entry: crate::syscall::memory::memory,
+    });
+
+    // TODO: Add more types of syscall (0-16)
+}
 
 /// Initialize the x86_64 MSR-based syscall entry (STAR/LSTAR/SFMask).
 ///

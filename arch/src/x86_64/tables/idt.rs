@@ -75,12 +75,7 @@ pub static IDT_EMPTY: InterruptDescriptorTable = InterruptDescriptorTable::new()
 
 // The APIC calibrator
 extern "x86-interrupt" fn apic_calibrator(_: InterruptStackFrame) {
-    use crate::lapic::{COUNT, apic_id};
-    use core::sync::atomic::Ordering;
-
-    // Count ticks on the *current* CPU only.
-    let id = apic_id();
-    COUNT[id].fetch_add(1, Ordering::Relaxed);
+    // TODO
 }
 
 /// Initialize and load IDT
