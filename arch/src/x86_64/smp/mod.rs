@@ -3,10 +3,12 @@ extern crate alloc;
 pub mod mailbox;
 pub mod trampoline;
 use crate::acpi::ACPI_PLATFORM;
+use crate::memory::MAPPER;
 use crate::memory::framealloc::FRAME_ALLOCATOR;
 use crate::tables::tss::TSS;
 use acpi::sdt::madt::{Madt, MadtEntry};
 use alloc::collections::BTreeMap;
+use core::ops::Add;
 use core::ops::{Index, IndexMut};
 use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +18,10 @@ use x2apic::lapic::LocalApic;
 use x86_64::VirtAddr;
 use x86_64::instructions::port::Port;
 use x86_64::structures::gdt::SegmentSelector;
+use x86_64::structures::paging::Mapper;
+use x86_64::structures::paging::Page;
+use x86_64::structures::paging::PageTableFlags;
+use x86_64::structures::paging::Size4KiB;
 use x86_64::structures::tss::TaskStateSegment;
 
 /// Max CPUs count supported.
@@ -386,13 +392,30 @@ pub fn init() {
     //
     // NOTE: Starting from 1 is to skip BSP, and the stack slot index must be the
     // same cpu index that the trampoline will look up in the map.
+    let mut stack_va = 0xffff800040200000u64;
     for i in 1..cpu_count {
-        let addr = FRAME_ALLOCATOR
+        // Map to new VA
+        let phys_addr_frame = FRAME_ALLOCATOR
             .lock()
             .allocate_contiguous(32)
-            .expect("Failed to allocate each CPU core")
-            .start_address()
-            .as_u64();
+            .expect("Failed to allocate each CPU core");
+        let stack_page = Page::<Size4KiB>::containing_address(VirtAddr::new(stack_va));
+        unsafe {
+            for j in 0..32 {
+                MAPPER
+                    .lock()
+                    .map_to(
+                        stack_page.clone().add(j),
+                        phys_addr_frame.clone().add(j),
+                        PageTableFlags::PRESENT
+                            | PageTableFlags::WRITABLE
+                            | PageTableFlags::NO_EXECUTE,
+                        &mut *FRAME_ALLOCATOR.lock(),
+                    )
+                    .expect("Failed to map SMP stack")
+                    .flush();
+            }
+        }
 
         /* The idea of mem alloc is:
          * ############################
@@ -405,25 +428,28 @@ pub fn init() {
         unsafe {
             core::ptr::write_volatile(
                 (mailbox::STACKS + (i as u64) * 8) as *mut u64,
-                addr + 0xfff0,
+                stack_va + 0xfff0,
             );
         }
 
         // Set up in TSS
         let mut tss = TaskStateSegment::new();
         // RSP0 is used when the CPU enters ring 0 from ring 3.
-        tss.privilege_stack_table[0] = VirtAddr::new(addr + 0x17ff0);
+        tss.privilege_stack_table[0] = VirtAddr::new(stack_va + 0x17ff0);
         // IST1 is shared by the "recoverable" exceptions, IST2 by the fatal ones.
         // They must not alias RSP0, otherwise an NMI arriving while RSP0 is in
         // use would overwrite the faulting frame.
-        tss.interrupt_stack_table[0] = VirtAddr::new(addr + 0x1bff0);
-        tss.interrupt_stack_table[1] = VirtAddr::new(addr + 0x1fff0);
+        tss.interrupt_stack_table[0] = VirtAddr::new(stack_va + 0x17ff0);
+        tss.interrupt_stack_table[1] = VirtAddr::new(stack_va + 0x1fff0);
 
         // Set into specified index
         unsafe {
             let arr = &mut *TSS.get();
             arr[i] = tss;
         }
+
+        // Increase stack VA
+        stack_va += 0x20000;
     }
 
     // Then, copy trampoline code to 0x20000 and finish the mailbox.

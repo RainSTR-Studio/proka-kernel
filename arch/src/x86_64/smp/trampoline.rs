@@ -167,14 +167,14 @@ pub extern "C" fn ap_entry(cpu_idx: u64) -> ! {
         KernelGsBase::write(gs_base);
     }
 
-    // Tell the BSP we made it.
-    AP_READY[index].store(true, Ordering::SeqCst);
-
     // Then init syscall
     crate::syscall::init();
 
+    // Tell the BSP we made it.
+    AP_READY[index].store(true, Ordering::SeqCst);
+
     // Wait till CPU invokation
-    // crate::cpu::enable_interrupts();
+    crate::cpu::enable_interrupts();
 
     park()
 }

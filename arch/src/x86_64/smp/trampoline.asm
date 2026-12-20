@@ -72,7 +72,7 @@ protected_mode:
 	; Enable EMER.LME
 	mov ecx, 0xC0000080
 	rdmsr
-	or eax, 1 << 8
+	or eax, (1 << 8) | (1 << 11)
 	wrmsr
 
 	; Set up PAT: WB, WT, UC-, UC (copied from the BSP's expectation)
